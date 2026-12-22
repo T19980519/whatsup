@@ -19,28 +19,45 @@ const db = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: fal
 const json = (o: unknown, status = 200) =>
   new Response(JSON.stringify(o), { status, headers: { "Content-Type": "application/json" } });
 
+// 서버는 한 번에 최대 1,000개만 돌려줘요. 끝까지 나눠 읽지 않으면 멀쩡한 파일을 '기록 없음'으로 잘못 볼 수 있어요.
+async function allVoicePaths(): Promise<Set<string>> {
+  const keep = new Set<string>();
+  let last = "";
+  while (true) {
+    let q = db.from("voices").select("id, path").order("id").limit(1000);
+    if (last) q = q.gt("id", last);
+    const { data, error } = await q;
+    if (error) throw error;
+    if (!data || data.length === 0) return keep;
+    for (const r of data) keep.add(r.path);
+    last = data[data.length - 1].id;
+  }
+}
+
+async function listAll(folder: string) {
+  const out = [];
+  for (let offset = 0; ; offset += 1000) {
+    const { data, error } = await db.storage.from("voices").list(folder, { limit: 1000, offset });
+    if (error) throw error;
+    out.push(...(data ?? []));
+    if (!data || data.length < 1000) return out;
+  }
+}
+
 async function removeOrphans(): Promise<number> {
-  const { data: recs, error } = await db.from("voices").select("path");
-  if (error) throw error;
-  const keep = new Set((recs ?? []).map((r) => r.path));
+  const keep = await allVoicePaths();
   const dayAgo = Date.now() - 86400000;
-  const { data: folders, error: e1 } = await db.storage.from("voices").list("", { limit: 1000 });
-  if (e1) throw e1;
   let removed = 0;
-  for (const f of folders ?? []) {
+  for (const f of await listAll("")) {
     if (f.id) continue; // 폴더(가족방)만 봐요
-    for (let offset = 0; ; offset += 1000) {
-      const { data: objs, error: e2 } = await db.storage.from("voices").list(f.name, { limit: 1000, offset });
-      if (e2) throw e2;
-      const gone = (objs ?? [])
-        .filter((o) => o.id && !keep.has(f.name + "/" + o.name) && new Date(o.created_at).getTime() < dayAgo)
-        .map((o) => f.name + "/" + o.name);
-      if (gone.length) {
-        const { data: del, error: e3 } = await db.storage.from("voices").remove(gone);
-        if (e3) throw e3;
-        removed += del?.length ?? 0;
-      }
-      if (!objs || objs.length < 1000) break;
+    // 목록을 끝까지 읽은 다음에 지워요 (읽는 중에 지우면 순서가 밀려 빠지는 파일이 생겨요)
+    const gone = (await listAll(f.name))
+      .filter((o) => o.id && !keep.has(f.name + "/" + o.name) && new Date(o.created_at).getTime() < dayAgo)
+      .map((o) => f.name + "/" + o.name);
+    for (let i = 0; i < gone.length; i += BATCH) {
+      const { data: del, error } = await db.storage.from("voices").remove(gone.slice(i, i + BATCH));
+      if (error) throw error;
+      removed += del?.length ?? 0;
     }
   }
   return removed;

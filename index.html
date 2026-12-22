@@ -154,6 +154,7 @@ label.f{display:flex;flex-direction:column;gap:6px;font-size:14px;color:var(--mu
 .f input:focus,.f select:focus{outline:none;border-color:var(--sun-deep)}
 .f select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);background-position:calc(100% - 20px) 50%,calc(100% - 14px) 50%;background-size:6px 6px;background-repeat:no-repeat;padding-right:36px}
 .f2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.f2>*{min-width:0} .f2 select{width:100%;min-width:0;text-overflow:ellipsis} /* 긴 도시 이름이 카드 밖으로 나가지 않게 */
 .clock.mine{outline:2px solid var(--sun-deep)}
 .clock small{display:block;font-size:12px;color:var(--muted)}
 .seg{display:grid;grid-template-columns:1fr 1fr;gap:6px}
@@ -319,7 +320,7 @@ h1,h2,h3,h4,.big b,.clock b{letter-spacing:-.02em}
       <button class="btn btn-sun" id="obCreateBtn">가족방 만들기</button>
       <button class="btn btn-ghost" data-ob-switch="join">← 초대 코드가 있어요 (가족)</button>
     </div>
-    <div class="panel onboard" id="obLoading"><p class="sub" style="margin:0;text-align:center">불러오는 중…</p></div>
+    <div class="panel onboard" id="obLoading"><p class="sub" style="margin:0;text-align:center">불러오는 중…</p><button class="btn btn-sun" id="retryBtn" hidden>다시 시도</button></div>
   </section>
 
   <!-- 홈 -->

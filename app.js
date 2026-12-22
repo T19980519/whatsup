@@ -1,7 +1,7 @@
 // 별일없지? v1.0 — 멀리 떨어진 가족끼리 안부를 묻고 짧은 목소리를 주고받는 앱
 // 서버: Supabase (supabase/schema.sql → 02 → 03 순서로 설정)
 
-const APP_VERSION = '1.16'; // 새 버전을 올릴 때는 여기와 version.json 두 곳을 같이 바꿔요
+const APP_VERSION = '1.17'; // 새 버전을 올릴 때는 여기와 version.json 두 곳을 같이 바꿔요
 // publishable key는 앱에 공개돼도 되는 키예요. secret key는 절대 넣지 마세요.
 const SUPABASE_URL = 'https://uzlfzlskilcfkpvgmqcp.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_pfOLq5e0i9NnI9ihQrwvtw_7_llihCw';
@@ -39,7 +39,12 @@ const placeOf = m => cityOf(m)[0].replace(/ \(.+\)$/, '');
 const hasBatchim = n => { const c = String(n).trim().slice(-1).charCodeAt(0); return c >= 0xAC00 && c <= 0xD7A3 ? (c - 0xAC00) % 28 > 0 : null; };
 const subj = n => { const b = hasBatchim(n); return n + (b === null ? '님이' : b ? '이' : '가'); };
 const obj = n => { const b = hasBatchim(n); return n + (b === null ? '님을' : b ? '을' : '를'); };
-const errMsg = e => (e && (e.message || e.error_description)) || '잠시 후 다시 해 주세요';
+// 인터넷·서버 연결이 안 될 때 브라우저가 주는 영어 문구는 우리말로
+const OFFLINE_MSG = '서버에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 해 주세요';
+const errMsg = e => {
+  const m = e && (e.message || e.error_description);
+  return !m ? '잠시 후 다시 해 주세요' : /failed to fetch|load failed|networkerror|network request failed/i.test(m) ? OFFLINE_MSG : m;
+};
 
 function ago(d) {
   const mins = Math.round((Date.now() - d) / 60000);
@@ -151,7 +156,10 @@ function render() {
   $('home').hidden = S.tab !== 'home';
   $('manage').hidden = S.tab !== 'manage';
   renderHome();
-  renderManage();
+  // 이름·지역을 고치는 중이면 수정 창은 그대로 둬요 (새로고침 때 키보드가 닫히지 않게)
+  const el = document.activeElement;
+  const editing = S.sheet && S.sheet.type === 'edit' && memberOf(S.sheet.id) && $('sheet').contains(el) && el.matches('#editName, select');
+  renderManage(editing);
 }
 
 function renderHome() {
@@ -177,7 +185,7 @@ function renderHome() {
 
   // 받는 사람 고르기
   const list = others();
-  if (S.to !== 'all' && !memberOf(S.to)) S.to = list.length > 1 ? 'all' : list[0] ? list[0].id : null;
+  if (S.to === 'all' ? list.length < 2 : !memberOf(S.to)) S.to = list.length > 1 ? 'all' : list[0] ? list[0].id : null;
   $('people').innerHTML = !list.length
     ? '<p class="empty" style="grid-column:1/-1">아직 가족이 없어요.<br>' + (isAdmin() ? '가족 편집에서 가족을 초대해 주세요.' : '방장에게 초대를 부탁해 주세요.') + '</p>'
     : (list.length > 1 ? '<button class="person" data-to="all" aria-pressed="' + (S.to === 'all') + '"><span class="ava all">' + GROUP + '</span><strong>가족 모두</strong><small>' + list.length + '명</small></button>' : '') +
@@ -260,7 +268,7 @@ function voiceItem(v, at) {
     '</div>';
 }
 
-function renderManage() {
+function renderManage(keepSheet) {
   const now = new Date();
   $('famCount').textContent = '가족 ' + S.members.length + ' / ' + MAX_MEMBERS + '명';
   $('manageHint').textContent = isAdmin()
@@ -282,7 +290,7 @@ function renderManage() {
   renderSound();
   renderAbout();
   renderStore();
-  renderSheet();
+  if (!keepSheet) renderSheet();
 }
 
 function renderStore() {
@@ -317,8 +325,8 @@ function renderSheet() {
     return;
   }
   const m = memberOf(S.sheet.id);
+  if (!m) { S.sheet = null; return renderManage(); }
   const toMe = S.voices.filter(v => v.to_id === m.id && v.sender_id === S.me.id); // 내보내면 함께 지워질 내 음성
-  if (!m) { S.sheet = null; return renderSheet(); }
   const canRemove = isAdmin() && m.id !== S.me.id;
   const self = m.id === S.me.id, hasPhoto = !!m.avatar_path;
   const photoRow = !self ? '' :
@@ -602,6 +610,7 @@ async function toMp3(blob) {
 }
 
 // ---------- 서버 ----------
+const AUTH_KEY = 'sb-' + new URL(SUPABASE_URL).hostname.split('.')[0] + '-auth-token'; // 로그인 저장 이름
 let sb = null, channel = null, reloadTimer = null;
 const audio = new Audio(); audio.preload = 'none';
 audio.addEventListener('ended', () => { S.playing = null; renderHome(); });
@@ -707,7 +716,7 @@ const api = {
     const { error } = await sb.rpc('set_avatar', { p_has: true });
     if (error) return toast(errMsg(error));
     delete S.avatars[S.me.id];
-    toast('프로필 사진을 바꿨어요'); await refresh();
+    document.activeElement?.blur(); toast('프로필 사진을 바꿨어요'); await refresh();
   },
   async removePhoto() {
     const rm = await sb.storage.from('avatars').remove([S.me.family_id + '/' + S.me.id + '.jpg']);
@@ -715,7 +724,7 @@ const api = {
     const { error } = await sb.rpc('set_avatar', { p_has: false });
     if (error) return toast(errMsg(error));
     delete S.avatars[S.me.id];
-    toast('프로필 사진을 지웠어요'); await refresh();
+    document.activeElement?.blur(); toast('프로필 사진을 지웠어요'); await refresh();
   },
   async createInvite() {
     const { data, error } = await sb.rpc('create_invite');
@@ -883,7 +892,8 @@ function showOnboard(mode) {
   $('onboard').hidden = false; $('obLoading').hidden = true;
   $('obJoin').hidden = mode !== 'join'; $('obCreate').hidden = mode !== 'create';
 }
-function showLoading(text) { $('onboard').hidden = false; $('obLoading').hidden = false; $('obJoin').hidden = $('obCreate').hidden = true; $('obLoading').querySelector('p').textContent = text; }
+function showLoading(text) { $('onboard').hidden = false; $('obLoading').hidden = false; $('obJoin').hidden = $('obCreate').hidden = true; $('obLoading').querySelector('p').textContent = text; $('retryBtn').hidden = false; }
+$('retryBtn').addEventListener('click', () => location.reload());
 
 async function busy(btn, fn) {
   if (btn.disabled) return;
@@ -891,8 +901,15 @@ async function busy(btn, fn) {
   try { await fn(); } catch (e) { toast(errMsg(e)); }
   finally { btn.disabled = false; btn.textContent = t; }
 }
-async function ensureSession() {
+// 이 폰에 저장된 로그인이 있는데 서버에 연결이 안 돼 확인하지 못하면 오류로 처리해요.
+// (가입한 가족에게 가입 화면이 나오거나, 새 로그인이 만들어져 가족방과 끊기는 일을 막아요)
+async function getSession() {
   const { data: { session } } = await sb.auth.getSession();
+  if (!session && lsGet(AUTH_KEY, null)) throw new Error(OFFLINE_MSG);
+  return session;
+}
+async function ensureSession() {
+  const session = await getSession();
   if (session) return session.user;
   const { data, error } = await sb.auth.signInAnonymously();
   if (error) throw error;
@@ -922,7 +939,7 @@ $('obJoinBtn').addEventListener('click', e => busy(e.currentTarget, async () => 
 
 // ---------- 시작 ----------
 async function boot() {
-  const { data: { session } } = await sb.auth.getSession();
+  const session = await getSession();
   let row = null;
   if (session) {
     const r = await sb.from('members').select('*').eq('user_id', session.user.id).maybeSingle();
@@ -956,11 +973,11 @@ async function start() {
     try { swReg = await navigator.serviceWorker.register('sw.js'); } catch (e) { console.warn('서비스 워커 등록 실패', e); }
   }
   const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
-  sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } });
+  sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { storageKey: AUTH_KEY, persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } });
   await boot();
   document.addEventListener('visibilitychange', () => { if (!document.hidden && S.me) { refresh(); clearShownNotifications(); } });
   setInterval(() => { if (S.me && !document.hidden) refresh(); }, 60000);
   setInterval(() => { if (S.me && !rec) renderHome(); }, 30000); // 시계·"몇 분 전" 갱신
 }
 
-start().catch(err => { console.error(err); showLoading('서버에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 열어 주세요.'); });
+start().catch(err => { console.error(err); showLoading('서버에 연결하지 못했어요. 가족방은 그대로 있으니 인터넷 연결을 확인하고 다시 시도해 주세요.'); });
